@@ -4,17 +4,16 @@ import type { Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// Fork full list: 109400 characters. The two retained Develop tools add 7662
-// characters; only write-enabled Develop configurations get 8000 extra budget.
+// Add 8000 characters to upstream write budgets with Develop enabled for the two fork tools.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
-  { toolsets: ['core'], write: 34_000, readOnly: 16_000 },
+  { toolsets: ['core'], write: 36_000, readOnly: 16_000 },
   { toolsets: ['develop'], write: 35_000, readOnly: 7_000 },
-  { toolsets: ['core', 'develop'], write: 68_000, readOnly: 21_000 },
+  { toolsets: ['core', 'develop'], write: 70_000, readOnly: 22_000 },
   { toolsets: ['masks'], write: 45_000, readOnly: 4_000 },
-  { toolsets: ['core', 'masks'], write: 77_000, readOnly: 18_000 },
+  { toolsets: ['core', 'masks'], write: 79_000, readOnly: 18_000 },
   { toolsets: ['develop', 'masks'], write: 79_000, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 111_000, readOnly: 24_000 },
+  { toolsets: ['core', 'develop', 'masks'], write: 113_000, readOnly: 24_000 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>

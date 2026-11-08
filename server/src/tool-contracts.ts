@@ -580,7 +580,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create virtual copy",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerVirtualCopyGuard.createVirtualCopy",
-    description: "Create one Lightroom virtual copy from a source photo and return the new copy identity.",
+    description: "Create one virtual copy and return its ID.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -598,7 +598,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setColorAdjustments",
     description:
-      "Set structured global color adjustments on a photo: HSL/Color Mixer, Color Grading, and Calibration. Use guarded virtual-copy workflows for production writes.",
+      "Set global HSL, Color Grading or Calibration. Use guarded virtual copies for production writes.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1108,7 +1108,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerOrganization.setKeywords",
     description:
-      "Add/remove keyword names or parent-first '|' paths from list_keywords, ignoring case. Missing names create top-level keywords; paths create missing levels unless create_missing=false. Returns success and updated count.",
+      "Add/remove keyword names or parent-first '|' paths from list_keywords, ignoring case. Missing names create top-level keywords; paths create missing levels unless create_missing=false. Returns success, updated count and missing IDs; a call matching no photo creates no keyword.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1221,7 +1221,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerUndo.undoLastStep",
     description:
-      "Undo one shared Lightroom history step (confirm:true), including a user/other plug-in action after your edit. Ownership is unknown: call only if undoing the current last step is acceptable. Returns undone and can_undo for another undo.",
+      "Undo one shared Lightroom history step (confirm:true), including a user/other plug-in action after your edit. Ownership is unknown: call only if undoing the current last step is acceptable. Lightroom can merge recent plug-in writes, even across photos, into one step. Returns undone, can_undo and message.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1292,7 +1292,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerRemoveFromCatalog.removePhotos",
     description:
-      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (LrC 14.3+, confirm:true). Include every virtual copy with its master. Deduplicates; reports missing IDs. Opens Library grid/All Photographs, restores module/sources/surviving selection; Library stays in grid view.",
+      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (LrC 14.3+, confirm:true). Include every virtual copy with its master; a path shared by a master and copies is refused, so use numeric IDs. Deduplicates; reports missing IDs. Opens Library grid on the photos' folders (All Photographs if one is not found), restores module/sources/surviving selection; Library stays in grid view.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1310,7 +1310,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerImport.importPhotos",
     description:
-      "Import a photo or a folder recursively. Returns success, imported/skipped counts, skipped_by_extension, complete and remaining_paths. Only unsupported-extension notes remain in message.",
+      "Import a photo or a folder recursively. A JPEG with a non-DNG raw file of exactly the same name (only the extension's case may differ) stays the raw's sidecar: folders leave it out and report skipped_sidecar_jpegs; importing that JPEG alone fails and names the raw. Lightroom makes no sidecar for other JPEGs, so they import as their own photos. Files already in the catalog are left unchanged and counted in already_in_catalog. A file whose folder differs only in case from another catalog folder (possible on a case-sensitive volume) fails, because Lightroom would file it under that other folder. A file whose name differs only in case from a catalog photo in the same folder fails too, because Lightroom keeps file names case-insensitively and cannot hold both; on a case-insensitive volume it is the same file and counts in already_in_catalog. Lightroom and Photos library packages are skipped. Returns success, imported/skipped counts, failed per file, added_to_collection, skipped_by_extension, skipped_sidecar_jpegs, skipped_package_files, already_in_catalog, complete and remaining_paths. Only unsupported-extension notes remain in message.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1318,11 +1318,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         source_path: { type: "string", description: "Photo or folder to import. Folder imports accept camera raw (CR3, RAF, ORF, RW2, NEF, ARW, DNG and other Camera Raw formats), JPEG, HEIC/HEIF, AVIF, JPEG XL, TIFF, PNG and PSD/PSB; other files are skipped by extension." },
         collection_name: {
           type: "string",
-          description: "Collection to add imported photos to (optional)",
+          description: "Collection name or list_collections path to add imported and already cataloged photos to; an unknown or smart collection fails before importing (optional)",
         },
         copy_to: {
           type: "string",
-          description: "Destination folder for copying files (optional)",
+          description: "Copy files and sidecars here, keeping subfolders, and import the copies (optional)",
+        },
+        separate_jpegs: {
+          type: "boolean",
+          description: "Also add a JPEG that would stay a raw file's sidecar as its own photo (default false)",
         },
       },
       required: ["source_path"],
@@ -1334,13 +1338,28 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Export photos",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotos",
-    description: "Export photos; returns success, exported count, destination, complete and remaining_ids to retry.",
+    description:
+      "Export with optional preset and format/quality/size overrides. Bypasses collision prompts and post-processing. An AI Updates dialog can block export until dismissed. Returns counts, failures, destination, preset and remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Array of photo IDs or file paths to export"),
-        destination: { type: "string", description: "Absolute path of the export folder, created if missing; ~/ is expanded" },
+        destination: {
+          type: "string",
+          description:
+            "Absolute path of the export folder, created if missing; ~/ is expanded. Optional if export_preset has a fixed destination",
+        },
+        export_preset: {
+          type: "string",
+          minLength: 1,
+          description: "Export preset title, file name, id or file path (list_export_presets)",
+        },
+        export_preset_folder: {
+          type: "string",
+          minLength: 1,
+          description: "Folder of an ambiguous export_preset",
+        },
         format: {
           type: "string",
           description: "Export format (jpeg, png, tiff, original)",
@@ -1352,13 +1371,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minimum: 0,
           maximum: 100,
         },
-        width: { type: "number", description: "Max width in pixels (optional)" },
-        height: { type: "number", description: "Max height in pixels (optional)" },
+        width: { type: "integer", minimum: 1, description: "Max width in pixels (optional)" },
+        height: { type: "integer", minimum: 1, description: "Max height in pixels (optional)" },
         include_location_metadata: {
           type: "boolean",
           default: false,
           description:
-            "Retain GPS and other location metadata in rendered exports (default false). Other embedded metadata is included. Set true explicitly for geotagged deliveries; this cannot create coordinates absent from the photo.",
+            "Retain GPS and other location metadata in rendered exports (default false). True also requests all embedded metadata, overriding any metadata filter in the preset. Set true explicitly for geotagged deliveries; this cannot create coordinates absent from the photo.",
         },
         on_existing: {
           type: "string",
@@ -1367,7 +1386,29 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           enum: ["rename", "overwrite", "skip"],
         },
       },
-      required: ["photo_ids", "destination"],
+      required: ["photo_ids"],
+      anyOf: [{ required: ["destination"] }, { required: ["export_preset"] }],
+    },
+  },
+  {
+    name: "list_export_presets",
+    toolset: "core",
+    title: "List export presets",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerExport.listExportPresets",
+    description:
+      "List saved export presets and their settings. Only usable: true Hard Drive presets work with export_photos.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        folder: {
+          type: "string",
+          minLength: 1,
+          pattern: "\\S",
+          description: "Only this folder",
+        },
+      },
     },
   },
   {
@@ -2282,7 +2323,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskBatch.createMaskBatch",
     description:
-      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (Lightroom Classic 15.6 only; shared guarded-write rules apply). Opens the first photo in Develop as create_mask does; strips computed data and recomputes on each later photo without opening Develop. Existing masks stay unchanged. Returns results with status created/failed/not_attempted, created boolean, mask_id or reason; counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: a \"No sky detected\" modal alert blocks Develop until OK is clicked in Lightroom, stops the batch and leaves the rest not_attempted; dismiss it and drop that photo before retrying. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched. Exposure is -4 to 4.",
+      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (Lightroom Classic 15.6 only; shared guarded-write rules apply). Opens the first photo in Develop; recomputes each later photo without opening Develop. Existing masks stay unchanged. Returns results with status created/failed/not_attempted, created boolean, mask_id or reason; counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: a \"No sky detected\" alert blocks Develop until OK is clicked, stops the batch and leaves the rest not_attempted; dismiss it and drop that photo before retrying. A later photo's \"Update AI Settings Errors\" alert holds the call until OK. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched. Exposure is -4 to 4.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

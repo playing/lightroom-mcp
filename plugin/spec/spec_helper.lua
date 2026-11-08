@@ -20,6 +20,8 @@ end
 -- ASCII-only here; Lightroom's folds Unicode.
 local defaultImports = {
     LrStringUtils = { lower = string.lower },
+    LrTasks = { pcall = pcall },
+    LrDate = { currentTime = function() return 0 end },
 }
 
 function M.installImport(modules)
@@ -373,10 +375,13 @@ function M.fakeCatalog(opts)
             return M.fakePhoto({ id = id, __dangling = true })
         end,
         getTargetPhotos = function() markQuery() return opts.targetPhotos or photos end,
-        findPhotoByPath = function(_, path)
+        findPhotoByPath = function(_, path, caseSensitive)
             markQuery()
             for _, photo in ipairs(photos) do
-                if photo:getRawMetadata('path') == path then return photo end
+                local candidate = photo:getRawMetadata('path')
+                if candidate == path or (caseSensitive == false and candidate:lower() == path:lower()) then
+                    return photo
+                end
             end
             return nil
         end,
@@ -605,6 +610,20 @@ function M.fakeCatalog(opts)
         getWriteAccessCount = function() return writeAccessCount end,
         getQueryCount = function() return queryCount end,
     }
+end
+
+function M.fakeRenditions(session)
+    local photos = session.photosToExport or {}
+    local index = 0
+    return function()
+        index = index + 1
+        if not photos[index] then return nil end
+        local path = tostring(session.exportSettings.LR_export_destinationPathPrefix) .. "/" .. tostring(index)
+        return index, {
+            destinationPath = path,
+            waitForRender = function() return true, path end,
+        }
+    end
 end
 
 return M

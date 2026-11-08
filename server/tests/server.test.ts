@@ -43,6 +43,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   import_photos: 'additive',
   export_photos: 'destructive',
   export_photo_metadata: 'destructive',
+  list_export_presets: 'read-only',
   list_develop_presets: 'read-only',
   get_develop_preset: 'read-only',
   compare_develop_presets: 'read-only',
@@ -98,6 +99,19 @@ interface Pair {
   server: ReturnType<typeof createMcpServer>;
   client: Client;
 }
+
+describe('unknown tools', () => {
+  it.each(['set_selection', 'cancel', 'ping', 'not_a_tool'])('refuses %s before dispatch', async (name) => {
+    const call = jest.fn<CallFn>();
+    const pair = await connect({ readOnly: false, call });
+    const result = asToolResult(await pair.client.callTool({ name, arguments: {} }));
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('Unknown tool');
+    expect(call).not.toHaveBeenCalled();
+    await pair.client.close();
+    await pair.server.close();
+  });
+});
 
 describe('read-only mode', () => {
   let pair: Pair | undefined;
@@ -266,7 +280,7 @@ describe('createMcpServer', () => {
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'set_keywords', 'remove_keyword_subtree', 'list_keywords', 'rename_keyword', 'undo_last_step',
       'set_rating_and_flag', 'set_color_label', 'remove_photos_from_catalog', 'import_photos',
-      'export_photos', 'export_photo_metadata',
+      'export_photos', 'export_photo_metadata', 'list_export_presets',
     ];
 
     it.each([undefined, '', '   ', 'core'])('toolset %p lists only approved core tools', async (toolsets) => {
@@ -275,10 +289,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 58, ['core', 'develop']],
-      ['masks', 47, ['core', 'masks']],
-      ['develop,masks', 73, ['core', 'develop', 'masks']],
-      ['all', 73, ['core', 'develop', 'masks']],
+      ['develop', 59, ['core', 'develop']],
+      ['masks', 48, ['core', 'masks']],
+      ['develop,masks', 74, ['core', 'develop', 'masks']],
+      ['all', 74, ['core', 'develop', 'masks']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -452,10 +466,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 73 tools', async () => {
+    it('returns all 74 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(73);
+      expect(tools).toHaveLength(74);
     });
 
     it('includes search_photos and set_develop_settings', async () => {

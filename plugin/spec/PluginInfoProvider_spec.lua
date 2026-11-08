@@ -250,6 +250,17 @@ describe("PluginInfoProvider server task", function()
             assert.is_not_nil(sends[1]:find('Malformed request', 1, true))
         end)
 
+        it("answers a well-formed request with a wrong token", function()
+            local sends = {}
+            local binds = startServerCapturing(sends)
+
+            binds[1].onMessage(nil, '{"hello":"not-the-token","id":"req_1","action":"ping"}')
+
+            assert.is_not_nil(sends[1])
+            assert.is_not_nil(sends[1]:find('"id":"req_1"', 1, true))
+            assert.is_not_nil(sends[1]:find('token does not match', 1, true))
+        end)
+
         it("stays silent when the salvaged token does not match", function()
             local sends = {}
             local binds = startServerCapturing(sends)
@@ -443,6 +454,23 @@ describe("PluginInfoProvider server task", function()
         assert.are.equal(2, #bindsInMode(binds, "receive"))
         assert.is_true(contains(ops, "reconnect"))
         assert.is_false(_G.LightroomMCP_State.requestNeedsRebind)
+    end)
+
+    it("rebinds the response listener when reconnecting it fails", function()
+        local binds, ops = runTicks({ reconnectError = "socket closed" }, function(tick)
+            if tick == 1 then _G.LightroomMCP_State.responseNeedsReconnect = true end
+        end, 6)
+
+        assert.are.equal(2, #bindsInMode(binds, "send"))
+        assert.is_true(contains(ops, "reconnect"))
+    end)
+
+    it("leaves the running flag alone when a newer instance replaced this loop", function()
+        runTicks({}, function(tick)
+            if tick == 1 then _G.LightroomMCP_State.instanceId = _G.LightroomMCP_State.instanceId + 1 end
+        end, 50)
+
+        assert.is_true(_G.LightroomMCP_State.running)
     end)
 
     it("clears running when the live server task's context is cleaned up", function()
@@ -750,6 +778,56 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         assert.has_no.errors(function() mod.shutdown() end)
         assert.are.same({}, ops)
         assert.is_true(_G.LightroomMCP_State.shuttingDown)
+    end)
+
+    it("PluginShutdown.lua stops the server and reports done at once", function()
+        installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {} })
+        local mod = loadInfoProvider()
+        mod.startServer()
+        local state = _G.LightroomMCP_State
+        state.running = true
+        state.requestNeedsRebind = true
+
+        package.loaded.PluginShutdown = nil
+        local shutdownModule = require 'PluginShutdown'
+        local done = false
+        shutdownModule.LrShutdownFunction(function() done = true end)
+
+        assert.is_true(done)
+        assert.is_true(state.shuttingDown)
+        assert.is_false(state.running)
+        assert.is_false(state.requestNeedsRebind)
+    end)
+
+    it("PluginShutdown.lua tolerates Lightroom omitting the callbacks", function()
+        installStubs(nil, nil, { runTask = false })
+        loadInfoProvider()
+
+        package.loaded.PluginShutdown = nil
+        local shutdownModule = require 'PluginShutdown'
+
+        assert.has_no.errors(function() shutdownModule.LrShutdownFunction() end)
+    end)
+
+    it("PluginShutdown.lua leaves a plugin that never built its state alone", function()
+        _G.LightroomMCP_State = nil
+        package.loaded.PluginShutdown = nil
+        package.loaded.PluginInfoProvider = nil
+
+        local shutdownModule = require 'PluginShutdown'
+        local done = false
+        shutdownModule.LrShutdownFunction(function() done = true end)
+
+        assert.is_true(done)
+        assert.is_nil(_G.LightroomMCP_State)
+        assert.is_nil(package.loaded.PluginInfoProvider)
+    end)
+
+    it("Info.lua registers PluginShutdown.lua as the LrShutdownApp script", function()
+        local info = dofile("plugin/LightroomMCP.lrplugin/Info.lua")
+
+        assert.are.equal("PluginShutdown.lua", info.LrShutdownApp)
+        assert.is_nil(info.LrShutdownPlugin)
     end)
 
     it("leaves the monitor loop on the first tick after quit begins", function()

@@ -119,7 +119,7 @@ describe('TOOL_DEFINITIONS', () => {
     expect(names).not.toContain('set_flag');
   });
 
-  it.each(['set_rating_and_flag', 'get_photo_metadata', 'create_gradient_mask', 'create_brush_mask', 'create_range_mask'])(
+  it.each(['set_rating_and_flag', 'get_photo_metadata', 'set_develop_settings', 'create_gradient_mask', 'create_brush_mask', 'create_range_mask'])(
     'publishes %s without root unions rejected by Claude Code', name => {
       const schema = TOOL_DEFINITIONS.find(tool => tool.name === name)!.inputSchema;
       expect(schema.type).toBe('object');
@@ -294,7 +294,6 @@ describe('tool required fields', () => {
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
     ['match_photo_style', ['reference_id', 'target_ids']],
-    ['set_develop_settings', ['photo_id', 'settings']],
     ['get_lens_blur', ['photo_id']],
     ['set_lens_blur', ['photo_id']],
     ['set_process_version', ['photo_ids', 'version', 'confirm']],
@@ -522,6 +521,14 @@ describe('develop setting schema', () => {
 
     expect(new Set(groupKeys).size).toBe(groupKeys.length);
     expect([...groupKeys, ...fieldKeys].sort()).toEqual([...DEVELOP_SETTING_KEYS].sort());
+
+    const readOnlyTable = source.match(/local READ_ONLY_DEVELOP_GROUPS = \{([\s\S]*?)\n\}\n/);
+    if (!readOnlyTable) {
+      throw new Error('READ_ONLY_DEVELOP_GROUPS table not found');
+    }
+    const readOnlyKeys = [...readOnlyTable[1].matchAll(/"([A-Z]\w+)"/g)].map((entry) => entry[1]);
+    expect(readOnlyKeys.length).toBeGreaterThan(0);
+    expect(readOnlyKeys.filter((key) => (DEVELOP_SETTING_KEYS as readonly string[]).includes(key))).toEqual([]);
   });
 });
 

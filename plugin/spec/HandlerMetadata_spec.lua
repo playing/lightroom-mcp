@@ -90,6 +90,55 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         assert.are.equal(2, reads)
     end)
 
+    it("adds saved mask state from the same single develop read when masks are requested", function()
+        local photo = helper.fakePhoto({ id = "1", developSettings = { Exposure2012 = 0.5,
+            MaskGroupBasedCorrections = { { CorrectionID = "g1", CorrectionMasks = {
+                { What = "Mask/Image", MaskSubType = 1, MaskDigest = "d" } } } } } })
+        local reads = 0
+        local getDevelopSettings = photo.getDevelopSettings
+        photo.getDevelopSettings = function(self)
+            reads = reads + 1
+            return getDevelopSettings(self)
+        end
+        local catalog, Handler = setup({ photo })
+        local default = Handler.getPhotoMetadata({ photo_id = "1" })
+        assert.is_nil(default.masks)
+        assert.are.equal(0, reads)
+
+        local masksOnly = Handler.getPhotoMetadata({ photo_id = "1", sections = { "masks", "masks" } })
+        assert.are.equal(1, reads)
+        assert.is_nil(masksOnly.developSettings)
+        assert.are.equal("computed", masksOnly.masks.state)
+        assert.are.equal(1, masksOnly.masks.count)
+        assert.are.equal("g1", masksOnly.masks.masks[1].id)
+
+        local both = Handler.getPhotoMetadata({ photo_id = "1", sections = { "developSettings", "masks" } })
+        assert.are.equal(2, reads)
+        assert.are.equal(0.5, both.developSettings.exposure)
+        assert.are.same(masksOnly.masks, both.masks)
+        both.developSettings, both.masks = nil, nil
+        assert.are.same(default, both)
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
+    it("reports mask state per photo in a batch and says none for photos without masks", function()
+        local masked = helper.fakePhoto({ id = 1, developSettings = { MaskGroupBasedCorrections = {
+            { CorrectionID = "g1", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 2 } } } } } })
+        local plain = helper.fakePhoto({ id = 2, developSettings = { Exposure2012 = 1 } })
+        local _, Handler = setup({ masked, plain })
+        local result = Handler.getPhotoMetadata({ photo_ids = { 1, 2, 3 }, sections = { "masks" } })
+        assert.are.equal("pending", result.photos[1].masks.state)
+        assert.are.same({ count = 0, state = "none" }, result.photos[2].masks)
+        assert.are.same({ "3" }, result.missing)
+    end)
+
+    it("rejects unknown sections even beside masks", function()
+        local _, Handler = setup({ helper.fakePhoto({ id = "1" }) })
+        assert.has_error(function()
+            Handler.getPhotoMetadata({ photo_id = "1", sections = { "masks", "unknown" } })
+        end)
+    end)
+
     it("returns nonempty accessibility text and omits empty fields", function()
         local photo = helper.fakePhoto({ id = "1", altTextAccessibility = "A red barn", extDescrAccessibility = "" })
         local _, Handler = setup({ photo })
@@ -272,6 +321,12 @@ describe("HandlerMetadata.getPhotoMetadata", function()
             developSettings = {
                 LensProfileEnable = 1,
                 LensManualDistortionAmount = 12,
+                LensProfileSetup = "Custom",
+                LensProfileName = "Adobe (Example 35mm F1.8)",
+                LensProfileFilename = "Example 35mm F1.8 - RAW.lcp",
+                LensProfileDigest = "0123456789ABCDEF0123456789ABCDEF",
+                LensProfileIsEmbedded = false,
+                LensProfileVignettingScale = 8,
                 PerspectiveUpright = 1,
                 PerspectiveVertical = -5,
                 PerspectiveAspect = 0,
@@ -297,6 +352,11 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local d = Handler.getPhotoMetadata({ photo_id = "45", sections = { "developSettings" } }).developSettings
 
         assert.are.same({ LensProfileEnable = 1, LensManualDistortionAmount = 12 }, d.lens)
+        assert.are.same({
+            LensProfileSetup = "Custom", LensProfileName = "Adobe (Example 35mm F1.8)",
+            LensProfileFilename = "Example 35mm F1.8 - RAW.lcp", LensProfileDigest = "0123456789ABCDEF0123456789ABCDEF",
+            LensProfileIsEmbedded = false, LensProfileVignettingScale = 8,
+        }, d.lensProfile)
         assert.are.same({ PerspectiveUpright = 1, PerspectiveVertical = -5, PerspectiveAspect = 0 }, d.transform)
         assert.are.same(
             { CropTop = 0.1, CropLeft = 0.05, CropBottom = 0.9, CropRight = 0.95, CropAngle = -1.5 },
@@ -315,6 +375,10 @@ describe("HandlerMetadata.getPhotoMetadata", function()
 
     local EXPECTED_SDK_GROUPS = {
         lens = { "LensProfileEnable", "LensManualDistortionAmount" },
+        lensProfile = {
+            "LensProfileSetup", "LensProfileName", "LensProfileFilename", "LensProfileDigest",
+            "LensProfileIsEmbedded", "LensProfileDistortionScale", "LensProfileVignettingScale", "AutoLateralCA",
+        },
         transform = {
             "PerspectiveUpright", "PerspectiveVertical", "PerspectiveHorizontal",
             "PerspectiveRotate", "PerspectiveScale", "PerspectiveAspect",
@@ -372,6 +436,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local d = Handler.getPhotoMetadata({ photo_id = "46", sections = { "developSettings" } }).developSettings
 
         assert.is_nil(d.lens)
+        assert.is_nil(d.lensProfile)
         assert.is_nil(d.transform)
         assert.is_nil(d.crop)
         assert.is_nil(d.detail)
